@@ -167,6 +167,9 @@ const ICON_NODES = {
   'copy': (h) => h`<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
   'credit-card': (h) => h`<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>`,
   'edit': (h) => h`<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>`,
+  'eye': (h) => h`<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>`,
+  'eye-off': (h) => h`<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/>`,
+  'rotate-ccw': (h) => h`<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`,
   'grip-vertical': (h) => h`<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>`,
   'layout-dashboard': (h) => h`<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>`,
   'list-ordered': (h) => h`<line x1="10" x2="21" y1="6" y2="6"/><line x1="10" x2="21" y1="12" y2="12"/><line x1="10" x2="21" y1="18" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>`,
@@ -321,7 +324,8 @@ const useAccounting = () => {
     initialSetup: { debits: [], credits: [] },
     accounts: { assets: [], liabilities: [], revenue: [], expenses: [] },
     transactions: [],
-    budgets: {}
+    budgets: {},
+    ignoredAnomalyIds: []
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -360,7 +364,8 @@ const useAccounting = () => {
         debits: (tx.debits || []).map(d => ({ accountId: resolveId(d), amount: Number(d.amount || 0), tag: d.tag || '' })),
         credits: (tx.credits || []).map(c => ({ accountId: resolveId(c), amount: Number(c.amount || 0), tag: c.tag || '' }))
       })),
-      budgets: rawData.budgets || {}
+      budgets: rawData.budgets || {},
+      ignoredAnomalyIds: Array.isArray(rawData.ignoredAnomalyIds) ? rawData.ignoredAnomalyIds.map(String) : []
     };
   };
 
@@ -549,8 +554,15 @@ const useAccounting = () => {
 
   const saveSettingsData = async (newInitialSetup, newAccounts) => {
     setData(prev => ({ ...prev, initialSetup: newInitialSetup, accounts: newAccounts }));
-    try { await runGasCommand('saveSettings', { initialSetup: newInitialSetup, accounts: newAccounts }); } 
+    try { await runGasCommand('saveSettings', { initialSetup: newInitialSetup, accounts: newAccounts, ignoredAnomalyIds: data.ignoredAnomalyIds || [] }); } 
     catch (e) { alert('설정 저장 실패: ' + e); loadData(); }
+  };
+
+  const saveIgnoredAnomalyIds = async (newIds) => {
+    const sanitized = Array.from(new Set((newIds || []).map(String)));
+    setData(prev => ({ ...prev, ignoredAnomalyIds: sanitized }));
+    try { await runGasCommand('saveIgnoredAnomalyIds', sanitized); }
+    catch (e) { alert('이상거래 무시 설정 저장 실패: ' + e); loadData(); }
   };
 
   const saveBudget = async (month, budgetData) => {
@@ -559,7 +571,7 @@ const useAccounting = () => {
     catch (e) { alert('예산 저장 실패: ' + e); loadData(); }
   };
 
-  return { data, setData, loading, error, getAccountById, saveTransaction, saveTransactionsBatch, deleteTransaction, saveSettingsData, saveBudget, flatAccounts, reload: loadData };
+  return { data, setData, loading, error, getAccountById, saveTransaction, saveTransactionsBatch, deleteTransaction, saveSettingsData, saveIgnoredAnomalyIds, saveBudget, flatAccounts, reload: loadData };
 };
 
 // --- 컴포넌트 ---
@@ -1477,7 +1489,16 @@ const matchesTransactionSearch = (t, rawSearchTerm, getAccountById) => {
   });
 };
 
-const getTransactionAnomalies = (t, getAccountById) => {
+const hasDeletedAccountAnomaly = (t, getAccountById) => {
+  const debits = t.debits || [];
+  const credits = t.credits || [];
+  return (
+    debits.some(d => Boolean(d.accountId) && getAccountById(d.accountId)?.isUnknown) ||
+    credits.some(c => Boolean(c.accountId) && getAccountById(c.accountId)?.isUnknown)
+  );
+};
+
+const getTransactionAnomalies = (t, getAccountById, ignoredIdsSet = null) => {
   const reasons = [];
   const debits = t.debits || [];
   const credits = t.credits || [];
@@ -1488,11 +1509,16 @@ const getTransactionAnomalies = (t, getAccountById) => {
   if (debits.length === 0 || credits.length === 0) {
     reasons.push('차변/대변 항목 누락');
   }
-  const hasMissingAccount =
-    debits.some(d => !d.accountId || getAccountById(d.accountId)?.isUnknown) ||
-    credits.some(c => !c.accountId || getAccountById(c.accountId)?.isUnknown);
-  if (hasMissingAccount) {
-    reasons.push('계정과목 미선택/미분류');
+  const hasUnselectedAccount =
+    debits.some(d => !d.accountId) ||
+    credits.some(c => !c.accountId);
+  if (hasUnselectedAccount) {
+    reasons.push('계정과목 미선택');
+  }
+  const hasDeletedAccount = hasDeletedAccountAnomaly(t, getAccountById);
+  const isDeletedAccountIgnored = Boolean(ignoredIdsSet && ignoredIdsSet.has(String(t.id)));
+  if (hasDeletedAccount && !isDeletedAccountIgnored) {
+    reasons.push('계정과목 삭제/미분류');
   }
   const hasInvalidAmount =
     debits.some(d => Number(d.amount || 0) <= 0) ||
@@ -3575,7 +3601,7 @@ const SettingsModal = ({
 
 // --- App Component ---
 const App = () => {
-  const { data, setData, loading, error, getAccountById, saveTransaction, saveTransactionsBatch, deleteTransaction, saveSettingsData, saveBudget, flatAccounts, reload } = useAccounting();
+  const { data, setData, loading, error, getAccountById, saveTransaction, saveTransactionsBatch, deleteTransaction, saveSettingsData, saveIgnoredAnomalyIds, saveBudget, flatAccounts, reload } = useAccounting();
 
   const [isDirty, setIsDirty] = useState(false);
   const [currentView, setCurrentView] = useState('CALENDAR');
@@ -3591,6 +3617,7 @@ const App = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [searchDateRange, setSearchDateRange] = useState({ start: '', end: '' });
   const [showAnomaliesOnly, setShowAnomaliesOnly] = useState(false);
+  const [showIgnoredAnomalies, setShowIgnoredAnomalies] = useState(false);
   const [selectedLedgerAccount, setSelectedLedgerAccount] = useState(null);
   const [isPrintReportModalOpen, setIsPrintReportModalOpen] = useState(false);
 
@@ -3884,21 +3911,49 @@ const App = () => {
     });
   };
 
+  const ignoredAnomalyIds = data.ignoredAnomalyIds || [];
+  const ignoredAnomalyIdSet = useMemo(() => new Set(ignoredAnomalyIds.map(String)), [ignoredAnomalyIds]);
+
+  const handleToggleIgnoreDeletedAccountAnomaly = async (txId) => {
+    const idStr = String(txId);
+    const isAlreadyIgnored = ignoredAnomalyIdSet.has(idStr);
+    const nextIds = isAlreadyIgnored
+      ? ignoredAnomalyIds.filter(id => String(id) !== idStr)
+      : [...ignoredAnomalyIds, idStr];
+    await saveIgnoredAnomalyIds(nextIds);
+    setStatusMessage({
+      type: 'success',
+      text: isAlreadyIgnored
+        ? '삭제된 계정과목 이상거래 무시를 해제했습니다.'
+        : '삭제된 계정과목 이상거래를 무시 처리했습니다.'
+    });
+  };
+
   const anomalousTransactions = useMemo(() => {
     return transactions
-      .filter(t => getTransactionAnomalies(t, getAccountById).length > 0)
+      .filter(t => getTransactionAnomalies(t, getAccountById, ignoredAnomalyIdSet).length > 0)
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, getAccountById]);
+  }, [transactions, getAccountById, ignoredAnomalyIdSet]);
+
+  const ignoredDeletedAccountCount = useMemo(() => {
+    return transactions.filter(
+      t => hasDeletedAccountAnomaly(t, getAccountById) && ignoredAnomalyIdSet.has(String(t.id))
+    ).length;
+  }, [transactions, getAccountById, ignoredAnomalyIdSet]);
 
   const filteredTxs = useMemo(() => {
     if (!showAnomaliesOnly && !searchTerm && !searchDateRange.start && !searchDateRange.end) return [];
     return transactions.filter(t => {
-      if (showAnomaliesOnly && getTransactionAnomalies(t, getAccountById).length === 0) return false;
+      if (showAnomaliesOnly) {
+        const hasActiveAnomaly = getTransactionAnomalies(t, getAccountById, ignoredAnomalyIdSet).length > 0;
+        const isIgnoredDeleted = hasDeletedAccountAnomaly(t, getAccountById) && ignoredAnomalyIdSet.has(String(t.id));
+        if (!hasActiveAnomaly && !(showIgnoredAnomalies && isIgnoredDeleted)) return false;
+      }
       if (searchDateRange.start && t.date < searchDateRange.start) return false;
       if (searchDateRange.end && t.date > searchDateRange.end) return false;
       return matchesTransactionSearch(t, searchTerm, getAccountById);
     }).sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, searchTerm, searchDateRange, showAnomaliesOnly, getAccountById]);
+  }, [transactions, searchTerm, searchDateRange, showAnomaliesOnly, showIgnoredAnomalies, getAccountById, ignoredAnomalyIdSet]);
 
   if (error) throw new Error(error);
 
@@ -4278,14 +4333,26 @@ const App = () => {
                 />
               ` : (showAnomaliesOnly || searchTerm || searchDateRange.start || searchDateRange.end) ? html`
                 <${Card}>
-                  <div className="border-b px-5 py-4 bg-slate-50 flex justify-between items-center">
+                  <div className="border-b px-5 py-4 bg-slate-50 flex flex-wrap justify-between items-center gap-2">
                     <h3 className="font-black uppercase tracking-widest text-sm text-slate-800">
                       ${showAnomaliesOnly ? `이상거래 점검 결과 (${filteredTxs.length}건)` : `검색 결과 (${filteredTxs.length}건)`}
                     </h3>
-                    <button onClick=${() => setIsPrintReportModalOpen(true)} className="text-xs text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1">
-                      <${Icon} name="printer" className="w-3.5 h-3.5" />
-                      <span>이 결과 인쇄하기</span>
-                    </button>
+                    <div className="flex items-center gap-3">
+                      ${showAnomaliesOnly && ignoredDeletedAccountCount > 0 && html`
+                        <button
+                          type="button"
+                          onClick=${() => setShowIgnoredAnomalies(prev => !prev)}
+                          className=${`text-xs font-bold flex items-center gap-1 px-2.5 py-1 rounded-lg border transition-colors ${showIgnoredAnomalies ? 'bg-slate-700 text-white border-slate-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'}`}
+                        >
+                          <${Icon} name=${showIgnoredAnomalies ? 'eye-off' : 'eye'} className="w-3.5 h-3.5" />
+                          <span>${showIgnoredAnomalies ? `무시됨 ${ignoredDeletedAccountCount}건 숨기기` : `무시됨 ${ignoredDeletedAccountCount}건 보기`}</span>
+                        </button>
+                      `}
+                      <button onClick=${() => setIsPrintReportModalOpen(true)} className="text-xs text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1">
+                        <${Icon} name="printer" className="w-3.5 h-3.5" />
+                        <span>이 결과 인쇄하기</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="p-5 space-y-3">
                     ${filteredTxs.length === 0 && html`
@@ -4294,19 +4361,52 @@ const App = () => {
                       </p>
                     `}
                     ${filteredTxs.map(t => {
-                      const anomalies = getTransactionAnomalies(t, getAccountById);
+                      const anomalies = getTransactionAnomalies(t, getAccountById, ignoredAnomalyIdSet);
                       const hasAnomaly = anomalies.length > 0;
+                      const hasDeletedAccount = hasDeletedAccountAnomaly(t, getAccountById);
+                      const isIgnoredDeleted = hasDeletedAccount && ignoredAnomalyIdSet.has(String(t.id));
                       return html`
-                        <div key=${t.id} onClick=${() => openEditTransactionModal(t)} className=${`p-4 border rounded-xl hover:shadow-md transition-shadow cursor-pointer ${hasAnomaly ? 'border-rose-200 bg-rose-50/40' : 'border-slate-100 bg-slate-50'}`}>
+                        <div key=${t.id} onClick=${() => openEditTransactionModal(t)} className=${`p-4 border rounded-xl hover:shadow-md transition-shadow cursor-pointer ${hasAnomaly ? 'border-rose-200 bg-rose-50/40' : isIgnoredDeleted ? 'border-slate-200 bg-slate-100/70' : 'border-slate-100 bg-slate-50'}`}>
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                             <div className="text-xs text-slate-400 font-black">${t.date || '날짜 미지정'}</div>
-                            ${hasAnomaly && html`
-                              <div className="flex flex-wrap gap-1">
+                            ${(hasAnomaly || isIgnoredDeleted) && html`
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 ${anomalies.map(reason => html`
                                   <span key=${reason} className="bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-black px-2 py-0.5 rounded-full">
                                     ⚠ ${reason}
                                   </span>
                                 `)}
+                                ${hasDeletedAccount && !isIgnoredDeleted && html`
+                                  <button
+                                    type="button"
+                                    onClick=${(e) => {
+                                      e.stopPropagation();
+                                      handleToggleIgnoreDeletedAccountAnomaly(t.id);
+                                    }}
+                                    title="삭제된 계정과목으로 인한 이상거래 알림 무시"
+                                    className="inline-flex items-center gap-1 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-800 border border-slate-200 text-[10px] font-black px-2 py-0.5 rounded-full transition-colors shadow-sm"
+                                  >
+                                    <${Icon} name="eye-off" className="w-3 h-3" />
+                                    <span>무시</span>
+                                  </button>
+                                `}
+                                ${isIgnoredDeleted && html`
+                                  <span className="bg-slate-200 text-slate-600 border border-slate-300 text-[10px] font-black px-2 py-0.5 rounded-full">
+                                    무시됨 · 삭제된 계정과목
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick=${(e) => {
+                                      e.stopPropagation();
+                                      handleToggleIgnoreDeletedAccountAnomaly(t.id);
+                                    }}
+                                    title="이상거래 무시 해제"
+                                    className="inline-flex items-center gap-1 bg-white hover:bg-indigo-50 text-indigo-600 border border-indigo-200 text-[10px] font-black px-2 py-0.5 rounded-full transition-colors shadow-sm"
+                                  >
+                                    <${Icon} name="rotate-ccw" className="w-3 h-3" />
+                                    <span>무시 해제</span>
+                                  </button>
+                                `}
                               </div>
                             `}
                           </div>

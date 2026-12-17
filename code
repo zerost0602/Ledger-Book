@@ -87,10 +87,17 @@ function getAllData() {
     revenue: [{ id: 'r1', name: '급여', subtype: 'fixed' }],
     expenses: [{ id: 'x1', name: '식비', subtype: 'variable' }]
   };
+  let ignoredAnomalyIds = [];
   
   settingsRaw.forEach(row => {
     if (row[0] === 'initialSetup' && row[1]) initialSetup = JSON.parse(row[1]);
     if (row[0] === 'accounts' && row[1]) accounts = JSON.parse(row[1]);
+    if (row[0] === 'ignoredAnomalyIds' && row[1]) {
+      try {
+        const parsed = JSON.parse(row[1]);
+        if (Array.isArray(parsed)) ignoredAnomalyIds = parsed.map(String);
+      } catch (e) { console.error("ignoredAnomalyIds parse error", e); }
+    }
   });
   
   const transactions = [];
@@ -111,7 +118,7 @@ function getAllData() {
 
   const budgets = ensureBudgets(ss, tz);
 
-  return { initialSetup, accounts, transactions, budgets };
+  return { initialSetup, accounts, transactions, budgets, ignoredAnomalyIds };
 }
 
 function saveTransaction(tx) {
@@ -215,15 +222,71 @@ function saveSettings(settingsData) {
     lock.waitLock(10000);
     hasLock = true;
     const sheet = getSheet('Settings');
+    let ignoredAnomalyIds = Array.isArray(settingsData.ignoredAnomalyIds)
+      ? settingsData.ignoredAnomalyIds.map(String)
+      : null;
+
+    if (ignoredAnomalyIds === null) {
+      ignoredAnomalyIds = [];
+      const lastRow = sheet.getLastRow();
+      if (lastRow > 1) {
+        const raw = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+        for (let i = 0; i < raw.length; i++) {
+          if (raw[i][0] === 'ignoredAnomalyIds' && raw[i][1]) {
+            try {
+              const parsed = JSON.parse(raw[i][1]);
+              if (Array.isArray(parsed)) ignoredAnomalyIds = parsed.map(String);
+            } catch (e) {}
+            break;
+          }
+        }
+      }
+    }
+
     sheet.clearContents();
     const data = [
       ['key', 'value'],
       ['initialSetup', JSON.stringify(settingsData.initialSetup)],
-      ['accounts', JSON.stringify(settingsData.accounts)]
+      ['accounts', JSON.stringify(settingsData.accounts)],
+      ['ignoredAnomalyIds', JSON.stringify(ignoredAnomalyIds)]
     ];
     sheet.getRange(1, 1, data.length, data[0].length).setValues(data);
     return true;
   } catch (e) {
+    return false;
+  } finally {
+    if (hasLock) lock.releaseLock();
+  }
+}
+
+function saveIgnoredAnomalyIds(ids) {
+  var lock = LockService.getScriptLock();
+  var hasLock = false;
+  try {
+    lock.waitLock(10000);
+    hasLock = true;
+    const sanitized = Array.isArray(ids) ? ids.map(String) : [];
+    const sheet = getSheet('Settings');
+    const lastRow = sheet.getLastRow();
+    let targetRow = -1;
+    if (lastRow > 1) {
+      const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < keys.length; i++) {
+        if (String(keys[i][0]) === 'ignoredAnomalyIds') {
+          targetRow = i + 2;
+          break;
+        }
+      }
+    }
+    const rowData = ['ignoredAnomalyIds', JSON.stringify(sanitized)];
+    if (targetRow > -1) {
+      sheet.getRange(targetRow, 1, 1, 2).setValues([rowData]);
+    } else {
+      sheet.appendRow(rowData);
+    }
+    return true;
+  } catch (e) {
+    console.error("saveIgnoredAnomalyIds error:", e);
     return false;
   } finally {
     if (hasLock) lock.releaseLock();
