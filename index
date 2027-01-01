@@ -591,7 +591,7 @@ const AccountGridPicker = ({ accounts, onPick, allowedCategories }) => {
         <div key=${cat.key}>
           <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-3 ml-1">${cat.label}</h4>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            ${(accounts[cat.key] || []).filter(a => a.name !== '이익잉여금').map(a => html`
+            ${(accounts[cat.key] || []).filter(a => a.name !== '이익잉여금' && !a.isArchived).map(a => html`
               <button key=${a.id} onClick=${() => onPick(a.id)} className="p-3 rounded-xl border text-xs font-bold transition-all active:scale-95 hover:shadow-md ${cat.color}">${a.name}</button>
             `)}
             ${cat.key === 'liabilities' && html`
@@ -2002,12 +2002,12 @@ const ScenarioView = ({ accounts, transactions, accountBalances, flatAccounts, g
                   className="w-full p-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 >
                   <optgroup label="부채 (상환 대상)">
-                    ${accounts.liabilities.filter(a => a.name !== '이익잉여금').map(a => html`
+                    ${accounts.liabilities.filter(a => a.name !== '이익잉여금' && !a.isArchived).map(a => html`
                       <option key=${a.id} value=${a.id}>${a.name} (현재 잔액: ${(-(accountBalances[a.id] || 0)).toLocaleString()}원)</option>
                     `)}
                   </optgroup>
                   <optgroup label="자산 (적립 대상)">
-                    ${accounts.assets.map(a => html`
+                    ${accounts.assets.filter(a => !a.isArchived).map(a => html`
                       <option key=${a.id} value=${a.id}>${a.name} (현재 잔액: ${(accountBalances[a.id] || 0).toLocaleString()}원)</option>
                     `)}
                   </optgroup>
@@ -3098,7 +3098,6 @@ const SettingsModal = ({
 }) => {
   const [settingsTab, setSettingsTab] = useState('equity');
   const [addingToCategory, setAddingToCategory] = useState(null);
-  const [draggedAccountId, setDraggedAccountId] = useState(null);
   const [selectedAccountForTag, setSelectedAccountForTag] = useState(null);
   const [isAccountListOpen, setIsAccountListOpen] = useState(true);
   const [activeSetupPicker, setActiveSetupPicker] = useState(null);
@@ -3204,21 +3203,6 @@ const SettingsModal = ({
       }
     }));
     setIsDirty(true);
-  };
-
-  const handleDragOver = (e) => e.preventDefault();
-  const handleAccountDragStart = (id) => setDraggedAccountId(id);
-  const handleSubtypeDrop = (subtype, type) => {
-    if (!draggedAccountId) return;
-    setData(prev => ({
-      ...prev,
-      accounts: {
-        ...prev.accounts,
-        [type]: (prev.accounts[type] || []).map(a => String(a.id) === String(draggedAccountId) ? { ...a, subtype } : a)
-      }
-    }));
-    setIsDirty(true);
-    setDraggedAccountId(null);
   };
 
   const handleAddTag = (category, accountId, tagText) => {
@@ -3456,7 +3440,7 @@ const SettingsModal = ({
                         <div className="flex items-center gap-2">
                           <select id=${`reassign-target-${o.id}`} className="p-1.5 rounded-lg border border-slate-200 text-xs font-bold bg-slate-50 outline-none text-slate-700">
                             <option value="">이관할 대상 계정 선택...</option>
-                            ${flatAccounts.map(a => html`<option key=${a.id} value=${a.id}>${a.name} (${(a.subtype || 'fixed') === 'fixed' ? '고정' : '변동'})</option>`)}
+                            ${flatAccounts.filter(a => !a.isArchived).map(a => html`<option key=${a.id} value=${a.id}>${a.name} (${(a.subtype || 'fixed') === 'fixed' ? '고정' : '변동'})</option>`)}
                           </select>
                           <button
                             disabled=${isLoadingReassign}
@@ -3475,6 +3459,9 @@ const SettingsModal = ({
                   </div>
                 </div>
               `}
+              <div className="p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-2xl text-[11px] text-indigo-800 font-medium leading-relaxed">
+                더 이상 사용하지 않는 계정과목은 삭제 대신 <strong>숨김(사용중지)</strong> 버튼을 눌러 보관하세요. 과거 거래 내역과 재무제표는 원래 이름 그대로 유지되면서, 새 전표·예산 선택 목록에서만 숨겨집니다.
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 ${['assets', 'liabilities'].map(cat => html`
                   <div key=${cat} className="bg-slate-50 p-4 rounded-2xl border shadow-inner h-fit text-slate-800">
@@ -3484,9 +3471,19 @@ const SettingsModal = ({
                     </div>
                     <div className="space-y-1.5">
                       ${(accounts[cat] || []).filter(a => a.name !== '이익잉여금').map(a => html`
-                        <div key=${a.id} className="flex items-center gap-2 p-2 bg-white rounded-xl border group shadow-sm transition-all hover:border-indigo-200 font-bold">
-                          <input className="flex-1 bg-transparent border-none outline-none font-bold text-xs sm:text-sm text-slate-800" value=${a.name} onChange=${(e) => handleUpdateAccountName(cat, a.id, e.target.value)} />
-                          <button onClick=${() => handleDeleteAccount(cat, a.id)} className="sm:opacity-0 group-hover:opacity-100 text-red-400 p-1.5"><${TrashIcon}/></button>
+                        <div key=${a.id} className=${`flex items-center gap-2 p-2 rounded-xl border group shadow-sm transition-all font-bold ${a.isArchived ? 'bg-slate-100/80 border-slate-200/80 opacity-65' : 'bg-white hover:border-indigo-200'}`}>
+                          <input className=${`flex-1 bg-transparent border-none outline-none font-bold text-xs sm:text-sm min-w-0 ${a.isArchived ? 'text-slate-400 line-through' : 'text-slate-800'}`} value=${a.name} onChange=${(e) => handleUpdateAccountName(cat, a.id, e.target.value)} />
+                          ${a.isArchived && html`<span className="px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-500 text-[9px] font-black shrink-0">사용중지</span>`}
+                          <button
+                            type="button"
+                            onClick=${() => handleToggleArchiveAccount(cat, a.id)}
+                            title=${a.isArchived ? '다시 사용 (보관 해제)' : '숨김 / 사용중지'}
+                            className=${`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold border transition-all active:scale-95 shrink-0 ${a.isArchived ? 'bg-white border-indigo-200 text-indigo-600 hover:bg-indigo-50' : 'bg-slate-50 border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-100'}`}
+                          >
+                            <${Icon} name=${a.isArchived ? 'eye' : 'eye-off'} className="w-3 h-3" />
+                            <span>${a.isArchived ? '복원' : '숨김'}</span>
+                          </button>
+                          <button onClick=${() => handleDeleteAccount(cat, a.id)} className="sm:opacity-0 group-hover:opacity-100 text-red-400 p-1.5 shrink-0"><${TrashIcon}/></button>
                         </div>
                       `)}
                       ${addingToCategory === cat && html`
@@ -3502,22 +3499,22 @@ const SettingsModal = ({
                     <div className="flex justify-between items-center mb-4">
                       <div>
                         <h5 className="font-black text-indigo-600 uppercase tracking-widest text-[11px]">${type.toUpperCase()} 분류 관리</h5>
-                        <p className="text-[10px] text-slate-400 font-medium mt-0.5">PC에서는 드래그하거나, 모바일/PC 공통 전환 버튼으로 고정·변동을 변경할 수 있습니다.</p>
+                        <p className="text-[10px] text-slate-400 font-medium mt-0.5">전환 버튼으로 고정·변동 분류를 변경할 수 있습니다.</p>
                       </div>
                       <button onClick=${() => setAddingToCategory(type)} className="text-[10px] bg-indigo-600 text-white px-3 py-1.5 rounded-full font-black shadow-sm shrink-0">+ 추가</button>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                       ${['fixed', 'variable'].map(subtype => html`
-                        <div key=${subtype} onDragOver=${handleDragOver} onDrop=${() => handleSubtypeDrop(subtype, type)} className="bg-white border-2 border-slate-50 rounded-2xl p-4 sm:p-5 transition-all shadow-sm min-h-[120px]">
+                        <div key=${subtype} className="bg-white border-2 border-slate-50 rounded-2xl p-4 sm:p-5 transition-all shadow-sm min-h-[120px]">
                           <div className="flex justify-between items-center mb-3 border-b border-slate-50 pb-1.5 text-slate-400 font-black">
                             <span className="uppercase text-[9px] tracking-widest">${subtype === 'fixed' ? '고정 (Fixed)' : '변동 (Variable)'}</span>
                             <${Icon} name=${subtype === 'fixed' ? 'lock' : 'zap'} className="w-3 h-3" />
                           </div>
                           <div className="grid grid-cols-1 gap-1.5">
                             ${(accounts[type] || []).filter(a => (a.subtype || 'fixed') === subtype).map(acc => html`
-                              <div key=${acc.id} draggable onDragStart=${() => handleAccountDragStart(acc.id)} className="bg-slate-50 border border-slate-100 px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 group hover:bg-white hover:border-indigo-100 transition-all text-slate-700 w-full shadow-sm">
-                                <${Icon} name="grip-vertical" className="w-3.5 h-3.5 text-slate-300 shrink-0 hidden sm:block cursor-grab" />
-                                <input className="bg-transparent border-none outline-none flex-1 font-bold min-w-0" value=${acc.name} onChange=${(e) => handleUpdateAccountName(type, acc.id, e.target.value)} />
+                              <div key=${acc.id} className=${`border px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 group transition-all w-full shadow-sm ${acc.isArchived ? 'bg-slate-100/80 border-slate-200 text-slate-400 opacity-65' : 'bg-slate-50 border-slate-100 hover:bg-white hover:border-indigo-100 text-slate-700'}`}>
+                                <input className=${`bg-transparent border-none outline-none flex-1 font-bold min-w-0 ${acc.isArchived ? 'line-through text-slate-400' : ''}`} value=${acc.name} onChange=${(e) => handleUpdateAccountName(type, acc.id, e.target.value)} />
+                                ${acc.isArchived && html`<span className="px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-500 text-[9px] font-black shrink-0">사용중지</span>`}
                                 <button
                                   type="button"
                                   onClick=${() => handleToggleSubtype(type, acc.id)}
@@ -3526,6 +3523,15 @@ const SettingsModal = ({
                                 >
                                   <${Icon} name="arrow-left-right" className="w-3 h-3" />
                                   <span>${subtype === 'fixed' ? '변동으로' : '고정으로'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick=${() => handleToggleArchiveAccount(type, acc.id)}
+                                  title=${acc.isArchived ? '다시 사용 (보관 해제)' : '숨김 / 사용중지'}
+                                  className=${`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold border active:scale-95 transition-all shrink-0 ${acc.isArchived ? 'bg-white border-indigo-200 text-indigo-600 hover:bg-indigo-50' : 'bg-white border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-100'}`}
+                                >
+                                  <${Icon} name=${acc.isArchived ? 'eye' : 'eye-off'} className="w-3 h-3" />
+                                  <span>${acc.isArchived ? '복원' : '숨김'}</span>
                                 </button>
                                 <button onClick=${() => handleDeleteAccount(type, acc.id)} className="sm:opacity-0 group-hover:opacity-100 text-red-400 p-1 shrink-0"><${Icon} name="x" className="w-3.5 h-3.5" /></button>
                               </div>
@@ -3566,9 +3572,10 @@ const SettingsModal = ({
                               setSelectedAccountForTag({ category: cat, id: a.id });
                               setIsAccountListOpen(false);
                             }}
-                            className=${"w-full text-left p-2.5 rounded-xl text-xs font-bold transition-all " + (selectedAccountForTag && selectedAccountForTag.id === a.id ? "bg-indigo-600 text-white shadow-sm" : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-100 shadow-sm")}
+                            className=${"w-full text-left p-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between gap-2 " + (selectedAccountForTag && selectedAccountForTag.id === a.id ? "bg-indigo-600 text-white shadow-sm" : a.isArchived ? "bg-slate-100 text-slate-400 border border-slate-200" : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-100 shadow-sm")}
                           >
-                            ${a.name}
+                            <span className="truncate">${a.name}</span>
+                            ${a.isArchived && html`<span className="text-[9px] opacity-75 shrink-0">(보관)</span>`}
                           </button>
                         `)}
                       </div>
@@ -4643,6 +4650,25 @@ const App = () => {
         accounts=${accounts} 
         getAccountById=${getAccountById} 
         dateRange=${searchDateRange} 
+        searchTerm=${searchTerm}
+        selectedAccountId=${selectedLedgerAccount?.id || null}
+      />
+    </div>
+  `;
+};
+
+const Root = () => html`
+  <${ErrorBoundary}>
+    <${App} />
+  <//>
+`;
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(html`<${Root} />`);
+</script>
+</body>
+</html>
+ange} 
         searchTerm=${searchTerm}
         selectedAccountId=${selectedLedgerAccount?.id || null}
       />
