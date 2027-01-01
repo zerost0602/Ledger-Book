@@ -4571,7 +4571,7 @@ const App = () => {
                       <div key=${cat} className="bg-white p-4 sm:p-6 rounded-2xl border shadow-sm h-fit">
                         <h3 className="text-[10px] sm:text-xs font-black uppercase text-slate-400 mb-3 text-center tracking-widest">${cat.toUpperCase()} Accounts</h3>
                         <div className="space-y-1.5">
-                          ${(cat === 'liabilities' ? [...(accounts[cat] || []), {id: 'closing_temp', name: '결산(임시)'}] : [...(accounts[cat] || [])]).sort((a,b) => a.name.localeCompare(b.name, 'ko-KR')).map(a => {
+                          ${(cat === 'liabilities' ? [...(accounts[cat] || []).filter(a => !a.isArchived), {id: 'closing_temp', name: '결산(임시)'}] : [...(accounts[cat] || []).filter(a => !a.isArchived)]).sort((a,b) => a.name.localeCompare(b.name, 'ko-KR')).map(a => {
                             let bal = accountBalances[a.id] || 0;
                             if (cat === 'liabilities' || cat === 'revenue') bal = -bal;
                             const isNeg = bal < 0;
