@@ -4668,22 +4668,3 @@ root.render(html`<${Root} />`);
 </script>
 </body>
 </html>
-ange} 
-        searchTerm=${searchTerm}
-        selectedAccountId=${selectedLedgerAccount?.id || null}
-      />
-    </div>
-  `;
-};
-
-const Root = () => html`
-  <${ErrorBoundary}>
-    <${App} />
-  <//>
-`;
-
-const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(html`<${Root} />`);
-</script>
-</body>
-</html>
