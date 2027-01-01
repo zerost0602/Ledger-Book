@@ -3205,6 +3205,21 @@ const SettingsModal = ({
     setIsDirty(true);
   };
 
+  const handleToggleArchiveAccount = (category, accountId) => {
+    setData(prev => ({
+      ...prev,
+      accounts: {
+        ...prev.accounts,
+        [category]: (prev.accounts[category] || []).map(a =>
+          String(a.id) === String(accountId)
+            ? { ...a, isArchived: !a.isArchived }
+            : a
+        )
+      }
+    }));
+    setIsDirty(true);
+  };
+
   const handleAddTag = (category, accountId, tagText) => {
     const text = tagText.trim();
     if (!text) return;
